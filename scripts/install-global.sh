@@ -92,6 +92,7 @@ if mode == "uninstall":
     if env: s["env"] = env
     else: s.pop("env", None)
     if sl_is_ours: s.pop("statusLine", None)
+    if not perms: s.pop("permissions", None)   # do not leave an empty container behind
 else:
     perms["deny"] = deny + DENY
     s["env"] = {**env, **ENV}

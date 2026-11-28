@@ -120,3 +120,7 @@ Rules, all stricter-only:
   runs commands will be allowed until added here, though the audit log (matcher: everything) still records it. Re-check the
   matcher after Claude Code upgrades. (Agentric shipped with exactly this gap for `Monitor`.)
 - Humans in their own terminal are not gated by `pre-push`.
+
+## Tests
+
+`bash tests/run-all.sh` runs every suite (about 190 checks): guards, handoff, usage thresholds, slots, the install/uninstall round trip, the push gate, worktree reviews, lanes and panels. They use stub reviewers and temp directories, so they cost no quota and touch none of your real settings.
