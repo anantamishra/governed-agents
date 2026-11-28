@@ -121,6 +121,9 @@ check_bash() {
   has 'git[[:space:]]+(reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|branch[[:space:]]+-D|checkout[[:space:]]+--[[:space:]]+\.|restore[[:space:]]+\.|stash[[:space:]]+(drop|clear))' &&
     decide ask "This discards work that git cannot get back."
   check_rm
+  # The gate's own state: review verdicts, hooks, handoff notes, audit log. Forging or editing these defeats it,
+  # and the Edit/Write guard cannot see a shell redirect. (review.sh itself is run as a script, so it is unaffected.)
+  has 'governed/(reviews|hooks|handoff|audit|bin)' && decide ask "This touches the governance state (review verdicts, hooks, audit). Approve only if you asked for it."
   has '(DROP|TRUNCATE)[[:space:]]+(TABLE|DATABASE|SCHEMA)|DELETE[[:space:]]+FROM' && decide ask "Destructive SQL needs your approval."
   has '(^|[;&|[:space:]])(ssh|scp|sftp)[[:space:]]|rsync[[:space:]].*[a-zA-Z0-9]@?[a-zA-Z0-9.-]+:' && decide ask "Remote access needs your approval."
 }

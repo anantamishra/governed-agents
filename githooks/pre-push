@@ -2,8 +2,12 @@
 # Review gate. Applies only to agent sessions (GOV_AGENT=1, set by the Claude Code env block).
 # Humans typing in their own terminal are not affected.
 #   - Pushing to a protected branch needs an APPROVE verdict from EVERY reviewer in GOV_REVIEWERS
-#     (default: codex) for the pushed commit. Produce them with scripts/review.sh.
+#     (default: codex,agy) for the pushed commit, produced by scripts/review.sh.
+#   - The verdict must COVER the push: its REVIEWED-BASE has to be an ancestor of (or equal to) the commit the
+#     remote really has, or EMPTY (whole-tree review). A review of only the last commit cannot approve a push of many.
+#   - A push that changes nothing against the remote's real tip needs no review.
 #   - Deleting a protected branch is blocked.
+# This is a local check: branch protection on the git host is the real backstop.
 set -uo pipefail
 
 [ "${GOV_AGENT:-0}" = 1 ] || exit 0
@@ -11,13 +15,14 @@ set -uo pipefail
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
 reviewers="${GOV_REVIEWERS:-codex,agy}"
 protected='main|master|production|prod|release.*'
-# Same key review.sh uses: the main repository's name, so worktree reviews are found.
-repo=$(basename "$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")")
+# Same key review.sh uses: main repository name + hash of its path, so worktree reviews are found.
+common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || exit 1
+repo="$(basename "$(dirname "$common")")-$(printf '%s' "$common" | shasum | cut -c1-8)"
 zero=0000000000000000000000000000000000000000
 fail=0
 IFS=',' read -r -a list <<<"$reviewers"
 
-while read -r _local_ref local_sha remote_ref _remote_sha; do
+while read -r _local_ref local_sha remote_ref remote_sha; do
   branch="${remote_ref#refs/heads/}"
   [[ "$branch" =~ ^($protected)$ ]] || continue
 
@@ -27,17 +32,48 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
     continue
   fi
 
+  # remote_sha is what the remote advertised to this push, not a local ref, so it cannot be moved by update-ref.
+  have_remote=0
+  if [ "$remote_sha" != "$zero" ]; then
+    if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+      have_remote=1
+      # Nothing net to ship: allow.
+      git diff --quiet "$remote_sha" "$local_sha" 2>/dev/null && continue
+    else
+      echo "governed-agents: the remote's '$branch' ($remote_sha) is not in this clone; fetch before pushing." >&2
+      fail=1
+      continue
+    fi
+  fi
+
   for r in "${list[@]}"; do
     verdict="$GOV_HOME/reviews/$repo/$local_sha.$r.md"
+    if [ ! -r "$verdict" ]; then
+      echo "governed-agents: push to '$branch' needs a '$r' review of $local_sha." >&2
+      fail=1
+      continue
+    fi
     # The LAST verdict line decides, exactly as review.sh records it (an earlier APPROVE cannot rescue a final CHANGES).
-    last=""
-    [ -r "$verdict" ] && last=$(grep -E '^VERDICT: (APPROVE|CHANGES)[[:space:]]*$' "$verdict" | tail -1 | sed -E 's/[[:space:]]+$//')
+    last=$(grep -E '^VERDICT: (APPROVE|CHANGES)[[:space:]]*$' "$verdict" | tail -1 | sed -E 's/[[:space:]]+$//')
     if [ "$last" != "VERDICT: APPROVE" ]; then
-      echo "governed-agents: push to '$branch' needs an approving '$r' review of $local_sha." >&2
+      echo "governed-agents: the '$r' review of $local_sha did not approve." >&2
+      fail=1
+      continue
+    fi
+    # Coverage: the FIRST REVIEWED-BASE line is the one review.sh wrote (model text comes after it).
+    rbase=$(grep -m1 '^REVIEWED-BASE: ' "$verdict" | sed -E 's/^REVIEWED-BASE: //; s/[[:space:]]+$//')
+    if [ "$rbase" = "EMPTY" ]; then
+      continue   # whole tree reviewed: covers any push
+    fi
+    if [ "$have_remote" = 0 ]; then
+      echo "governed-agents: '$branch' is new on the remote: the '$r' review must cover the whole tree (run scripts/review.sh with no remote base)." >&2
+      fail=1
+    elif [ -z "$rbase" ] || ! git merge-base --is-ancestor "$rbase" "$remote_sha" 2>/dev/null; then
+      echo "governed-agents: the '$r' review started at ${rbase:-an unknown base}, which does not cover everything this push adds over the remote." >&2
+      echo "  Re-run scripts/review.sh with the remote's branch as the base (or no base argument)." >&2
       fail=1
     fi
   done
-  [ "$fail" = 1 ] && echo "  Run: scripts/review.sh" >&2
 done
 
 exit "$fail"
