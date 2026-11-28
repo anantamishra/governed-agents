@@ -116,6 +116,11 @@ fi
 
 # GOV_AGENT=1 turns on the git review gate for this session; Codex hooks supply the guard + audit.
 if [ "$headless" = 1 ]; then
+  # A headless Codex run is an agent run: take a parallel-agent slot. `exec` keeps this pid, so the slot
+  # frees itself when Codex exits (a dead pid is pruned).
+  if [ -r "$GOV_HOME/hooks/slots.sh" ] && ! bash "$GOV_HOME/hooks/slots.sh" acquire codex "handoff-$$" 0 "$$" >&2; then
+    die "no free agent slot (max parallel agents reached). Wait for one to finish, or run \`handoff\` without --exec."
+  fi
   exec env GOV_AGENT=1 GOV_REVIEWERS="$reviewers" GOV_AGENT_NAME=codex \
     codex exec --sandbox workspace-write -C "$root" "$prompt"
 fi

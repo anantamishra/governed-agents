@@ -30,5 +30,6 @@ Fill in the project section; leave the governance section as is.
 6. Never skip hooks (`--no-verify`), change git hook config, edit the governance files (`.githooks/`, `.claude/settings*.json`), or set `GOV_*` environment variables.
 7. Prefer the smallest change that solves the task. No drive-by refactors. State what you changed and what you did not verify.
 8. When blocked by a guard, stop and tell the human what you needed. Do not look for a way around it.
+9. At most 5 agents run in parallel (subagents, Codex runs and reviewers together; `GOV_MAX_PARALLEL`). Check `slots.sh count` before launching a background agent, register it with `slots.sh acquire subagent <agentId>`, and wait for a free slot instead of exceeding the cap.
 
 Every tool call is written to the audit log at `~/.claude/governed/audit/`.

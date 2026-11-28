@@ -122,13 +122,26 @@ run_reviewer() { # name outfile -> 0 if it produced output
   [ "$rc" -eq 0 ] && [ -s "$out" ]
 }
 
+SLOTS="$(dirname "${BASH_SOURCE[0]}")/../hooks/slots.sh"
+[ -x "$SLOTS" ] || SLOTS="$GOV_HOME/hooks/slots.sh"
+
 overall=0
 for r in "${list[@]}"; do
   out="$out_dir/$head.$r.md"
   tmp="$out.tmp"
   rm -f "$out"
   echo "=== $r ==="
-  if ! run_reviewer "$r" "$tmp"; then
+  # A reviewer is an agent run: it takes one of the GOV_MAX_PARALLEL slots (waits up to 10 minutes for one).
+  slot="review-$r-$$"
+  if [ -r "$SLOTS" ] && ! bash "$SLOTS" acquire review "$slot" 600 "$$" >&2; then
+    echo "review: no free agent slot for '$r' after 10 minutes; try again when other agents finish." >&2
+    overall=1
+    continue
+  fi
+  ok_run=0
+  run_reviewer "$r" "$tmp" && ok_run=1
+  [ -r "$SLOTS" ] && bash "$SLOTS" release "$slot" >/dev/null 2>&1
+  if [ "$ok_run" != 1 ]; then
     echo "review: $r failed or returned nothing. See $tmp.err" >&2
     rm -f "$tmp"
     overall=1

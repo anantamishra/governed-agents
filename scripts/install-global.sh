@@ -57,7 +57,7 @@ DENY = [
     "Bash(sudo *)", "Bash(git push --force*)", "Bash(git push -f*)",
     "Bash(rm -rf /)", "Bash(rm -rf /*)", "Bash(rm -rf ~)", "Bash(rm -rf ~/*)",
 ]
-ENV = {"GOV_AGENT": "1", "GOV_REVIEWERS": "codex,agy", "GOV_HANDOFF_THRESHOLD": "95"}
+ENV = {"GOV_AGENT": "1", "GOV_REVIEWERS": "codex,agy", "GOV_HANDOFF_THRESHOLD": "95", "GOV_MAX_PARALLEL": "5"}
 STATUSLINE = {"type": "command", "command": cmd("statusline.sh")}
 CLAUDE_HOOKS = {
     "PreToolUse": {"matcher": "Bash|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Grep|Glob",
@@ -68,6 +68,8 @@ CLAUDE_HOOKS = {
     # the usage limit (or a billing problem) ended the turn: mark it and notify
     "StopFailure": {"matcher": "rate_limit|billing_error",
                     "hooks": [{"type": "command", "command": cmd("handoff.sh", "limit"), "timeout": 15}]},
+    # a subagent finished: free its parallel-agent slot (max GOV_MAX_PARALLEL, default 5)
+    "SubagentStop": {"hooks": [{"type": "command", "command": cmd("subagent-slots.sh"), "timeout": 10}]},
     # usage near the limit: ask Claude to propose the handoff (once per session per window)
     "UserPromptSubmit": {"hooks": [{"type": "command", "command": cmd("handoff.sh", "usage-nudge"), "timeout": 10}]},
     # if Codex worked while Claude was away, brief Claude on it
