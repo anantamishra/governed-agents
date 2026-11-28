@@ -25,6 +25,17 @@ spec() { # agent:task -> sets agent task branch dir
   branch="agent/$agent/$task"; dir="$(dirname "$root")/$repo-$agent-$task"
 }
 
+testcmd() { # dir -> the project's test command, or nothing
+  local d=$1
+  if [ -n "${GOV_TEST_CMD:-}" ]; then echo "$GOV_TEST_CMD"
+  elif [ -f "$d/package.json" ]; then echo "npm test --silent"
+  elif [ -f "$d/Package.swift" ]; then echo "swift test"
+  elif [ -f "$d/Cargo.toml" ]; then echo "cargo test"
+  elif [ -f "$d/go.mod" ]; then echo "go test ./..."
+  elif [ -f "$d/pyproject.toml" ] || [ -f "$d/pytest.ini" ]; then echo "python3 -m pytest -q"
+  fi
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   start)
@@ -62,6 +73,9 @@ case "$cmd" in
     bash "${GOV_HOME:-$HOME/.claude/governed}/hooks/slots.sh" release "$slot" >/dev/null 2>&1
     exit $rc
     ;;
+  testcmd)
+    testcmd "${1:-.}"
+    ;;
   status)
     for b in $(lanes); do
       n=$(git -C "$root" rev-list --count "$mainbr..$b"); behind=$(git -C "$root" rev-list --count "$b..$mainbr")
@@ -90,15 +104,8 @@ case "$cmd" in
         exit 3
       fi
       # 2. tests on the rebased result
-      t="${GOV_TEST_CMD:-}"
-      if [ -z "$t" ]; then # detect the project type; if none is found, say so instead of silently skipping
-        if [ -f "$dir/package.json" ]; then t="npm test --silent"
-        elif [ -f "$dir/Package.swift" ]; then t="swift test"
-        elif [ -f "$dir/Cargo.toml" ]; then t="cargo test"
-        elif [ -f "$dir/go.mod" ]; then t="go test ./..."
-        elif [ -f "$dir/pyproject.toml" ] || [ -f "$dir/pytest.ini" ]; then t="python3 -m pytest -q"
-        else echo "lanes: no test command found (set GOV_TEST_CMD); landing without running tests." >&2; fi
-      fi
+      t=$(testcmd "$dir")
+      [ -n "$t" ] || echo "lanes: no test command found (set GOV_TEST_CMD); landing without running tests." >&2
       if [ -n "$t" ] && ! (cd "$dir" && bash -c "$t" >/dev/null 2>&1); then
         echo "lanes: tests fail on the rebased $branch; fix them in the lane." >&2; exit 4
       fi
