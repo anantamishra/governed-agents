@@ -28,6 +28,9 @@ decide() {
 
 has() { grep -Eiq -- "$1" <<<"$cmd"; }
 
+# Each `git ... <sub> ...` invocation in $cmd, cut at the next ; & | (so other commands' flags are not read).
+git_seg() { grep -oE "(^|[;&|[:space:](])git([[:space:]][^;&|]*)?[[:space:]]$1([[:space:]][^;&|]*)?" <<<"$cmd" | sed -E 's/^[;&|[:space:](]+//'; }
+
 check_push() {
   local dir branch tok toks=() refspecs=()
   has '(^|[[:space:];&|(])push([[:space:]]|$)' || return 0
@@ -84,9 +87,16 @@ check_bash() {
   has 'rm[[:space:]]+(-[a-zA-Z-]+[[:space:]]+)*(/|~|\$HOME|\.|\.\.|\*)([[:space:]]|$)' && has 'rm[[:space:]]+-[a-zA-Z]*[rR]' &&
     decide deny "Recursive delete of root, home, or the current directory is blocked."
   has '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh' && decide deny "Piping a download into a shell is blocked."
-  has '(^|[[:space:]])git[[:space:]].*push.*(--force([[:space:]]|$)|[[:space:]]-[a-zA-Z]*f[a-zA-Z]*([[:space:]]|$)|[[:space:]]\+[A-Za-z])' &&
+  # Judge a git subcommand's flags only inside ITS segment (up to the next ; & |). Scanning the whole line
+  # misread `... pre-push ... && chmod +x` as a force push and `git commit && head -n 3` as `commit -n`.
+  # (Segments go through variables: with pipefail, `grep -q` exiting early can SIGPIPE the producer and hide a match.)
+  local pseg cseg
+  pseg=$(git_seg push || true)
+  cseg=$(git_seg commit || true)
+  grep -Eq -- '--force([[:space:]]|$)|[[:space:]]-[a-zA-Z]*f[a-zA-Z]*([[:space:]]|$)|[[:space:]]\+[A-Za-z]' <<<"$pseg" &&
     decide deny "Force push is blocked."
-  has 'git[[:space:]].*(--no-verify|--no-gpg-sign)|git[[:space:]]+commit.*[[:space:]]-n([[:space:]]|$)' && decide deny "Skipping git hooks (--no-verify) is blocked."
+  { has 'git[[:space:]][^;&|]*(--no-verify|--no-gpg-sign)' || grep -Eq -- '[[:space:]]-n([[:space:]]|$)' <<<"$cseg"; } &&
+    decide deny "Skipping git hooks (--no-verify) is blocked."
   has 'core\.hooksPath|git[[:space:]]+config[[:space:]].*hook' && decide deny "Changing git hook configuration is blocked."
   has 'GOV_[A-Z_]+=|(unset|env[[:space:]]+-u)[[:space:]]+GOV_' && decide deny "Governance environment variables cannot be changed by an agent."
   has 'chmod[[:space:]]+-R[[:space:]]+7[0-7][0-7]|mkfs|dd[[:space:]].*of=/dev/|:\(\)[[:space:]]*\{' && decide deny "Destructive system command blocked."
