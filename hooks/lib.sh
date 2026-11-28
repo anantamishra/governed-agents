@@ -3,7 +3,7 @@
 
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
 GOV_AUDIT_DIR="$GOV_HOME/audit"
-GOV_PROTECTED_BRANCHES='main|master|production|prod|release|release/.*'
+GOV_PROTECTED_BRANCHES='main|master|production|prod|release.*'
 
 gov_ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 

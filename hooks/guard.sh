@@ -153,8 +153,17 @@ check_patch() {
 }
 
 case "$tool" in
-  Bash) check_bash "$(jq -r '.tool_input.command // ""' <<<"$input")" ;;
-  Read | Edit | Write | MultiEdit | NotebookEdit) check_file ;;
+  # Monitor runs a shell command and streams its output; it takes the same checks as Bash.
+  # (Agentric left it ungoverned for months: a tool that reaches the shell but is not in the matcher.)
+  Bash | Monitor)
+    mcmd=$(jq -r '.tool_input.command // ""' <<<"$input")
+    if [ -z "$mcmd" ] && [ "$tool" = Monitor ]; then
+      decide deny "Monitor without a shell command (for example its WebSocket form) cannot be inspected. Use a Bash command instead."
+    else
+      check_bash "$mcmd"
+    fi
+    ;;
+  Read | Edit | Write | MultiEdit | NotebookEdit | NotebookRead | Grep | Glob) check_file ;;
   apply_patch) check_patch ;;
 esac
 

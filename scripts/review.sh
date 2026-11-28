@@ -8,7 +8,7 @@
 set -uo pipefail
 
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
-reviewers="${GOV_REVIEWERS:-codex}"
+reviewers="${GOV_REVIEWERS:-codex,agy}"
 if [ "${1:-}" = "--with" ]; then reviewers="${2:?--with needs a list, e.g. codex,agy}"; shift 2; fi
 
 root=$(git rev-parse --show-toplevel) || exit 1
@@ -18,6 +18,7 @@ out_dir="$GOV_HOME/reviews/$repo"
 mkdir -p "$out_dir" "$GOV_HOME/audit"
 
 base="${1:-}"
+explicit_base="$base"
 if [ -z "$base" ]; then
   for c in origin/main origin/master main master; do
     git -C "$root" rev-parse --verify -q "$c" >/dev/null && { base=$c; break; }
@@ -32,7 +33,21 @@ fi
 
 IFS=',' read -r -a list <<<"$reviewers"
 
-diff=$(git -C "$root" diff "$base"...HEAD) || { echo "review: git diff against '$base' failed; refusing to approve." >&2; exit 1; }
+# A base equal to HEAD gives an empty diff, and an empty diff is recorded as approval without asking
+# anyone. Only a remote-tracking base (nothing new to push) may do that.
+#  - explicit base == HEAD: refuse (otherwise `review.sh HEAD` would self-approve any commit)
+#  - no remote branch to compare with (first push): review the entire tree instead
+range="$base...HEAD"
+if [ "$(git -C "$root" rev-parse "$base^{commit}")" = "$head" ] && [[ "$base" != origin/* ]]; then
+  if [ -n "${explicit_base:-}" ]; then
+    echo "review: base '$base' is the commit being reviewed; there is nothing to compare. Pick an earlier base." >&2
+    exit 1
+  fi
+  base=$(git -C "$root" hash-object -t tree /dev/null)
+  range="$base HEAD"
+  echo "review: no remote base found; reviewing the entire tree." >&2
+fi
+diff=$(git -C "$root" diff $range) || { echo "review: git diff against '$base' failed; refusing to approve." >&2; exit 1; }
 if [ -z "$diff" ]; then
   for r in "${list[@]}"; do
     printf 'No net changes between %s and HEAD; nothing to review.\nVERDICT: APPROVE\n' "$base" >"$out_dir/$head.$r.md"
@@ -40,8 +55,9 @@ if [ -z "$diff" ]; then
   echo "review: no net changes between $base and HEAD; recorded as APPROVE for: $reviewers"
   exit 0
 fi
-if [ "${#diff}" -gt 200000 ]; then
-  echo "review: diff is over 200 KB; split the change and review in parts." >&2
+# 120 KB keeps the prompt under the single-argument limit on Linux as well as macOS.
+if [ "${#diff}" -gt 120000 ]; then
+  echo "review: diff is over 120 KB; split the change and review in parts." >&2
   exit 1
 fi
 
@@ -69,21 +85,22 @@ EOF
 )
 
 run_reviewer() { # name outfile -> 0 if it produced output
-  local name=$1 out=$2
+  local name=$1 out=$2 rc=0
   case "$name" in
     codex)
-      printf '%s' "$prompt" | codex exec --sandbox read-only --skip-git-repo-check -C "$root" -o "$out" - >/dev/null 2>"$out.err"
+      printf '%s' "$prompt" | codex exec --sandbox read-only --skip-git-repo-check -C "$root" -o "$out" - >/dev/null 2>"$out.err" || rc=$?
       ;;
     agy)
       # Plan mode: no edits, no commands (headless auto-denies them). Prompt carries the diff.
-      (cd "$root" && agy --mode plan --print-timeout 600s -p "$prompt") >"$out" 2>"$out.err"
+      (cd "$root" && agy --mode plan --print-timeout 600s -p "$prompt") >"$out" 2>"$out.err" || rc=$?
       ;;
     *)
       echo "review: unknown reviewer '$name' (use codex or agy)" >&2
       return 1
       ;;
   esac
-  [ -s "$out" ]
+  # A non-zero exit means the reviewer crashed or timed out; partial output must not count as a review.
+  [ "$rc" -eq 0 ] && [ -s "$out" ]
 }
 
 overall=0
@@ -98,7 +115,8 @@ for r in "${list[@]}"; do
     overall=1
     continue
   fi
-  verdict=$(grep -E '^VERDICT: (APPROVE|CHANGES)' "$tmp" | tail -1)
+  # The last verdict line wins; trailing whitespace is ignored.
+  verdict=$(grep -E '^VERDICT: (APPROVE|CHANGES)[[:space:]]*$' "$tmp" | tail -1 | sed -E 's/[[:space:]]+$//')
   if [ -z "$verdict" ]; then
     echo "review: $r gave no VERDICT line; treating as CHANGES." >&2
     printf '\nVERDICT: CHANGES\n' >>"$tmp"

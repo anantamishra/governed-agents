@@ -6,11 +6,25 @@ set -uo pipefail
 GOV_LIB="${GOV_HOME:-$HOME/.claude/governed}/hooks/lib.sh"
 [ -r "$GOV_LIB" ] && . "$GOV_LIB"
 
+# Fail closed: if the shared library is missing (fresh clone, other machine), use a built-in
+# secret-file check instead of silently skipping it.
+if ! declare -F gov_is_secret_path >/dev/null; then
+  gov_is_secret_path() {
+    local b="${1##*/}"
+    case "$b" in
+      .env.example | .env.sample | .env.template | .env.dist) return 1 ;;
+      .env | .env.* | *.pem | *.p12 | *.pfx | id_rsa | id_ed25519 | id_ecdsa | .netrc | credentials.json) return 0 ;;
+    esac
+    case "$1" in */.ssh/* | */.aws/* | */.gnupg/*) return 0 ;; esac
+    return 1
+  }
+fi
+
 fail=0
 
 # 1. Secret files staged
 while IFS= read -r f; do
-  if declare -F gov_is_secret_path >/dev/null && gov_is_secret_path "$f"; then
+  if gov_is_secret_path "$f"; then
     echo "governed-agents: refusing to commit secret file: $f" >&2
     fail=1
   fi

@@ -9,8 +9,8 @@ set -uo pipefail
 [ "${GOV_AGENT:-0}" = 1 ] || exit 0
 
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
-reviewers="${GOV_REVIEWERS:-codex}"
-protected='main|master|production|prod|release|release/.*'
+reviewers="${GOV_REVIEWERS:-codex,agy}"
+protected='main|master|production|prod|release.*'
 repo=$(basename "$(git rev-parse --show-toplevel)")
 zero=0000000000000000000000000000000000000000
 fail=0
@@ -28,7 +28,10 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
 
   for r in "${list[@]}"; do
     verdict="$GOV_HOME/reviews/$repo/$local_sha.$r.md"
-    if [ ! -r "$verdict" ] || ! grep -q '^VERDICT: APPROVE' "$verdict"; then
+    # The LAST verdict line decides, exactly as review.sh records it (an earlier APPROVE cannot rescue a final CHANGES).
+    last=""
+    [ -r "$verdict" ] && last=$(grep -E '^VERDICT: (APPROVE|CHANGES)[[:space:]]*$' "$verdict" | tail -1 | sed -E 's/[[:space:]]+$//')
+    if [ "$last" != "VERDICT: APPROVE" ]; then
       echo "governed-agents: push to '$branch' needs an approving '$r' review of $local_sha." >&2
       fail=1
     fi

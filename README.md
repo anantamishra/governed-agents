@@ -87,4 +87,10 @@ removes everything and restores both config files exactly.
 - Antigravity reviews in `--mode plan` and sees only the diff in its prompt (headless plan mode denies commands). Its `--sandbox`
   flag alone does NOT stop file writes; I tested it.
 - The guard is regex-based: it will occasionally ask when it needn't, and can miss an unusual spelling of a dangerous command.
+- **The hooks fail open.** If `jq` is missing or a hook crashes, the call proceeds (and is still audited). That is deliberate: a bug in
+  a hook must not brick your session. Agentric does the opposite (its gate retries forever and denies when unreachable); that is
+  safer for unattended agents and worse for interactive work. Pick per use.
+- **The guard only sees tools in its matcher** (`Bash`, `Monitor`, file tools, `Grep`/`Glob`). A tool Claude Code adds later that
+  runs commands will be allowed until added here, though the audit log (matcher: everything) still records it. Re-check the
+  matcher after Claude Code upgrades. (Agentric shipped with exactly this gap for `Monitor`.)
 - Humans in their own terminal are not gated by `pre-push`.

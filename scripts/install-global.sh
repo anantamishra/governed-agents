@@ -60,7 +60,7 @@ DENY = [
 ENV = {"GOV_AGENT": "1", "GOV_REVIEWERS": "codex,agy", "GOV_HANDOFF_THRESHOLD": "95"}
 STATUSLINE = {"type": "command", "command": cmd("statusline.sh")}
 CLAUDE_HOOKS = {
-    "PreToolUse": {"matcher": "Bash|Read|Edit|Write|MultiEdit|NotebookEdit",
+    "PreToolUse": {"matcher": "Bash|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Grep|Glob",
                    "hooks": [{"type": "command", "command": cmd("guard.sh")}]},
     "PostToolUse": {"hooks": [{"type": "command", "command": cmd("audit.sh")}]},
     # keep the handoff note current after every turn; fast and fail-safe
