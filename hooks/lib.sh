@@ -30,7 +30,7 @@ gov_is_secret_path() {
   p="${p//\'/}"
   local base="${p##*/}"
   case "$base" in
-    .env.example | .env.sample | .env.template | .env.dist) return 1 ;;
+    .env.example) return 1 ;;   # the only exception AGENTS.md allows
     .env | .env.* | *.pem | *.p12 | *.pfx | id_rsa | id_rsa.* | id_ed25519 | id_ed25519.* | id_ecdsa | id_ecdsa.* | .netrc | .npmrc | credentials.json | .credentials.json | jetski-standalone-oauth-token | oauth_creds.json)
       case "$base" in *.pub) return 1 ;; esac
       return 0

@@ -48,7 +48,9 @@ fi
 #  - a base equal to HEAD has nothing to compare. An explicit one is refused (otherwise `review.sh HEAD`
 #    would approve anything). With no remote branch to compare with (first push) the WHOLE TREE is reviewed.
 #  - REVIEWED-BASE is written into the verdict; pre-push requires it to cover the commits actually pushed.
-range="$base...HEAD"
+# Captured commit hashes, not refs: if HEAD or the base moves while this runs, the verdict still describes
+# exactly the commit it is recorded against.
+range="$base_sha...$head"
 reviewed_base="$base_sha"
 if [ "$base_sha" = "$head" ]; then
   if [ -n "$explicit_base" ] || [[ "$base" == origin/* ]]; then
@@ -56,7 +58,7 @@ if [ "$base_sha" = "$head" ]; then
     exit 1
   fi
   base=$(git -C "$root" hash-object -t tree /dev/null)
-  range="$base HEAD"
+  range="$base $head"
   reviewed_base="EMPTY"
   echo "review: no remote base found; reviewing the entire tree." >&2
 fi
@@ -72,14 +74,16 @@ if git -C "$root" diff --numstat $range | awk -F'\t' '$1 == "-" && $2 == "-" { f
   echo "review: the change contains binary files, which cannot be reviewed here. Review them by hand." >&2
   exit 1
 fi
-# 120 KB keeps the prompt under the single-argument limit on Linux as well as macOS.
-if [ "${#diff}" -gt 120000 ]; then
+# 120 KB keeps the prompt under the single-argument limit on Linux as well as macOS. Count BYTES, not
+# characters: multi-byte text is larger on the wire than ${#diff} suggests.
+if [ "$(printf '%s' "$diff" | wc -c | tr -d ' ')" -gt 120000 ]; then
   echo "review: diff is over 120 KB; split the change and review in parts." >&2
   exit 1
 fi
 
-rules=""
-[ -r "$root/AGENTS.md" ] && rules=$(cat "$root/AGENTS.md")
+# The rules come from the REVIEWED COMMIT, never the working tree: an uncommitted edit to AGENTS.md must not
+# be able to steer the reviewers about a commit it is not part of.
+rules=$(git -C "$root" show "$head:AGENTS.md" 2>/dev/null || true)
 # A fresh boundary the diff cannot predict, so text inside the diff cannot close the block early.
 fence="DIFF-$(date +%s)-$RANDOM$RANDOM"
 
