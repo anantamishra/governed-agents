@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Parallel lanes: independent features, each in its own worktree and branch, at most GOV_MAX_PARALLEL (default 5).
 #   scripts/lanes.sh start <agent:task> [<agent:task> ...]   create the worktrees (agent = claude|codex|agy)
+#   scripts/lanes.sh run codex:<task> <prompt-file>          run a Codex lane headless; it may commit on its own branch
 #   scripts/lanes.sh status                                  every lane: commits ahead, files changed
 #   scripts/lanes.sh overlap                                 files that more than one lane has changed
 #   scripts/lanes.sh land <agent:task> [...]                 one at a time: rebase on main, test, review, merge locally
@@ -44,6 +45,22 @@ case "$cmd" in
       esac
     done
     echo "Agents running at once must stay <= $cap (slots.sh enforces it for reviews and headless runs)."
+    ;;
+  run)
+    spec "${1:-}" || exit 2
+    [ "$agent" = codex ] && [ -r "${2:-}" ] && [ -d "$dir" ] || { echo "usage: lanes.sh run codex:<task> <prompt-file>  (after lanes.sh start)" >&2; exit 2; }
+    command -v codex >/dev/null || { echo "lanes: codex not installed" >&2; exit 1; }
+    slot="lane-$agent-$task-$$"
+    bash "$here/../hooks/slots.sh" acquire codex "$slot" 600 "$$" >&2 2>/dev/null || bash "${GOV_HOME:-$HOME/.claude/governed}/hooks/slots.sh" acquire codex "$slot" 600 "$$" >&2 || { echo "lanes: no free agent slot" >&2; exit 1; }
+    # A commit needs the worktree's own git dir, the object store and this agent's branch refs. Nothing else:
+    # .git/config and .git/hooks stay read-only, so the lane cannot switch off the hooks.
+    gd=$(git -C "$dir" rev-parse --absolute-git-dir); cd_=$(git -C "$dir" rev-parse --git-common-dir); cd_=$(cd "$dir" && cd "$cd_" && pwd -P)
+    mkdir -p "$cd_/refs/heads/agent/$agent" "$cd_/logs/refs/heads/agent/$agent"
+    codex exec --sandbox workspace-write -C "$dir" --add-dir "$gd" --add-dir "$cd_/objects" \
+      --add-dir "$cd_/refs/heads/agent/$agent" --add-dir "$cd_/logs/refs/heads/agent/$agent" -o "$(mktemp "${TMPDIR:-/tmp}/lane-$task.XXXXXX")" - <"$2"
+    rc=$?
+    bash "${GOV_HOME:-$HOME/.claude/governed}/hooks/slots.sh" release "$slot" >/dev/null 2>&1
+    exit $rc
     ;;
   status)
     for b in $(lanes); do
