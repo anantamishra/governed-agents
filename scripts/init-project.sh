@@ -22,7 +22,8 @@ fi
 
 copy_new "$src/scripts/review.sh" scripts/review.sh
 copy_new "$src/scripts/worktree.sh" scripts/worktree.sh
-chmod +x scripts/review.sh scripts/worktree.sh
+copy_new "$src/scripts/lanes.sh" scripts/lanes.sh
+chmod +x scripts/review.sh scripts/worktree.sh scripts/lanes.sh
 
 mkdir -p .githooks
 for h in pre-commit pre-push; do

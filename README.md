@@ -39,6 +39,7 @@ Creates `AGENTS.md` (shared rules; `CLAUDE.md` imports it), `.githooks/` (secret
 
 ```bash
 scripts/worktree.sh claude add-login   # isolated branch + folder for one agent
+scripts/lanes.sh start claude:separator codex:charmap   # parallel lanes (max 5); then status / overlap / land
 # ...build in Claude Code, commit...
 # in Claude Code: "use the security-checker subagent", then "use the tester subagent"
 scripts/review.sh                      # Codex + Antigravity review the diff read-only, one verdict each
