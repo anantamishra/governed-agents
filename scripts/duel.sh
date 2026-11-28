@@ -4,7 +4,7 @@
 #   scripts/duel.sh pick <task> claude|codex    land the winner through the full gate (rebase, tests, review panel)
 #   scripts/duel.sh drop <task>                 throw both lanes away
 # Uses 2 agent slots while running (cap GOV_MAX_PARALLEL, default 5). Nothing is pushed, and nothing lands without `pick`.
-# Judges (default claude,codex; override with GOV_DUEL_JUDGES) see the two diffs labelled A and B in random order,
+# Judges (default claude,codex,agy: three vendors, so a split has a tiebreaker; override with GOV_DUEL_JUDGES) see the two diffs labelled A and B in random order,
 # without tool names. Their verdict is advice: the review gate on `pick` is what protects the branch.
 set -uo pipefail
 
@@ -89,18 +89,22 @@ $db
 === $fence END ===
 EOF
     : >"$keyf.report"
-    IFS=',' read -r -a judges <<<"${GOV_DUEL_JUDGES:-claude,codex}"
+    IFS=',' read -r -a judges <<<"${GOV_DUEL_JUDGES:-claude,codex,agy}"
+    votes_claude=0; votes_codex=0; votes_tie=0
     for j in "${judges[@]}"; do
-      case "$j" in claude | codex) ;; *) echo "duel: unknown judge '$j'" >&2; continue ;; esac
+      case "$j" in claude | codex | agy) ;; *) echo "duel: unknown judge '$j'" >&2; continue ;; esac
       bash "$SLOTS" acquire subagent "duel-judge-$j-$$" 600 "$$" >/dev/null 2>&1 || { echo "duel: no free slot for judge $j" >&2; continue; }
       if [ "$j" = claude ]; then printf '%s' "$jp" | (cd "$root" && claude -p --tools "" --no-session-persistence --disable-slash-commands) >"$work/j.out" 2>/dev/null
+      elif [ "$j" = agy ]; then (cd "$root" && agy --mode plan --print-timeout 600s -p "$jp") >"$work/j.out" 2>/dev/null
       else printf '%s' "$jp" | codex exec --sandbox read-only --skip-git-repo-check -C "$root" -o "$work/j.out" - >/dev/null 2>&1; fi
       bash "$SLOTS" release "duel-judge-$j-$$" >/dev/null 2>&1
       w=$(grep -E '^WINNER: (A|B|TIE)[[:space:]]*$' "$work/j.out" 2>/dev/null | tail -1 | sed -E 's/WINNER: ([A-Z]+).*/\1/')
       case "$w" in A) who=$A ;; B) who=$B ;; TIE) who=tie ;; *) who="no verdict" ;; esac
+      case "$who" in claude) votes_claude=$((votes_claude + 1)) ;; codex) votes_codex=$((votes_codex + 1)) ;; tie) votes_tie=$((votes_tie + 1)) ;; esac
       { echo "--- judge: $j  ->  $who"; cat "$work/j.out" 2>/dev/null; echo; } >>"$keyf.report"
       echo "judge $j: $who"
     done
+    echo "duel: votes: claude=$votes_claude codex=$votes_codex tie=$votes_tie  (a judge may favour its own tool's style; read the diffs)"
     echo "duel: full judge notes: $keyf.report"
     echo "duel: you decide:  scripts/duel.sh pick $task claude|codex   or   scripts/duel.sh drop $task"
     ;;

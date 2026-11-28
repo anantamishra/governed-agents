@@ -124,3 +124,7 @@ Rules, all stricter-only:
 ## Tests
 
 `bash tests/run-all.sh` runs every suite (about 190 checks): guards, handoff, usage thresholds, slots, the install/uninstall round trip, the push gate, worktree reviews, lanes and panels. They use stub reviewers and temp directories, so they cost no quota and touch none of your real settings.
+
+## Duel: Claude and Codex on the same task
+
+`scripts/duel.sh run <task> <prompt-file>` runs both in parallel in separate worktrees, commits and tests each result, then three judges (claude, codex, agy) compare the two diffs labelled A and B in random order, without tool names. `pick <task> claude|codex` lands the winner through the full gate (rebase, tests, review panel) and removes both lanes; `drop <task>` discards both. Nothing lands on its own. Judges tend to favour their own tool's style even when blind, so read the diffs and treat the vote as advice. Costs about two agent runs plus three judge runs per duel, so use it for tasks where the best approach is unclear.
