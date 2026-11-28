@@ -9,15 +9,19 @@
 set -uo pipefail
 
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
-reviewers="${GOV_REVIEWERS:-codex,agy}"
-if [ "${1:-}" = "--with" ]; then reviewers="${2:?--with needs a list, e.g. codex,agy}"; shift 2; fi
+explicit_reviewers=""
+if [ "${1:-}" = "--with" ]; then explicit_reviewers="${2:?--with needs a list, e.g. codex,agy:design}"; shift 2; fi
 
-# Reviewer names become file names and commands: allow exactly the two we know, before anything is written.
-IFS=',' read -r -a list <<<"$reviewers"
-[ "${#list[@]}" -gt 0 ] || { echo "review: no reviewers given." >&2; exit 2; }
-for r in "${list[@]}"; do
-  case "$r" in codex | agy) ;; *) echo "review: unknown reviewer '$r' (use codex or agy)." >&2; exit 2 ;; esac
-done
+# A reviewer is `tool` or `tool:lens`. Both end up in file names and commands: allow exactly this shape.
+spec_ok() { [[ "$1" =~ ^(codex|agy|claude)(:[a-z0-9-]+)?$ ]]; }
+list=()
+if [ -n "$explicit_reviewers" ]; then
+  IFS=',' read -r -a list <<<"$explicit_reviewers"
+  [ "${#list[@]}" -gt 0 ] || { echo "review: no reviewers given." >&2; exit 2; }
+  for r in "${list[@]}"; do
+    spec_ok "$r" || { echo "review: unknown reviewer '$r' (use codex, agy or claude, optionally with a lens: codex:design)." >&2; exit 2; }
+  done
+fi
 
 root=$(git rev-parse --show-toplevel) || exit 1
 # Key verdicts by the MAIN repository (name + hash of its path), not the worktree folder: a review run in a
@@ -39,6 +43,20 @@ fi
 [ -n "$base" ] || { echo "review: cannot find a base branch; pass one explicitly." >&2; exit 1; }
 git -C "$root" rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "review: base '$base' is not a commit in this repo." >&2; exit 1; }
 base_sha=$(git -C "$root" rev-parse "$base^{commit}")
+
+if [ -z "$explicit_reviewers" ]; then
+  # Required reviewers = the global list ($GOV_REVIEWERS, default codex,agy) PLUS whatever the project adds in
+  # .governed/reviewers, read from the base commit (already accepted, so a change cannot approve itself).
+  # A project can add reviewers, never remove one.
+  extra=$(git -C "$root" show "$base_sha:.governed/reviewers" 2>/dev/null | sed 's/#.*//' | tr ', \t' '\n\n\n' | grep -v '^$' || true)
+  all="${GOV_REVIEWERS:-codex,agy}"$'\n'"$extra"
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    spec_ok "$r" || { echo "review: invalid reviewer '$r' in the panel (GOV_REVIEWERS or .governed/reviewers)." >&2; exit 2; }
+    case " ${list[*]-} " in *" $r "*) ;; *) list+=("$r") ;; esac
+  done < <(printf '%s\n' "$all" | tr ',' '\n')
+fi
+reviewers=$(IFS=,; echo "${list[*]}")
 
 if [ -n "$(git -C "$root" status --porcelain)" ]; then
   echo "review: working tree has uncommitted changes; the verdict covers commit $head only." >&2
@@ -111,15 +129,39 @@ $diff
 === $fence END ===
 EOF
 
-run_reviewer() { # name outfile -> 0 if it produced output
-  local name=$1 out=$2 rc=0
+# What a lens asks the reviewer to concentrate on. A project can override one with scripts/lenses/<lens>.md,
+# read from the BASE commit (the change under review cannot rewrite its own reviewer's instructions).
+lens_text() {
+  local f
+  if f=$(git -C "$root" show "$base_sha:scripts/lenses/$1.md" 2>/dev/null) && [ -n "$f" ]; then printf '%s' "$f"; return 0; fi
+  case "$1" in
+    engineering) echo "Concentrate on engineering quality: correctness, error handling, edge cases, concurrency, performance, maintainability, test coverage and fit with the existing code." ;;
+    design) echo "Concentrate on design and user experience: API and UI ergonomics, naming, consistency with the rest of the product, accessibility, empty and error states, wording of messages and copy. Code-level bugs still count if you see them." ;;
+    security) echo "Concentrate on security: injection, authentication and authorization gaps, secrets and data exposure, unsafe input handling, dependency and supply-chain risk." ;;
+    tests) echo "Concentrate on tests: are the changed behaviours covered, do the tests fail when the code is wrong, is there flakiness or leaked state." ;;
+    *) return 1 ;;
+  esac
+}
+
+run_reviewer() { # spec outfile -> 0 if it produced output
+  local spec=$1 out=$2 rc=0 name=${1%%:*} lens="" full lens_body
+  [ "$name" != "$spec" ] && lens=${spec#*:}
+  full="$prompt"
+  if [ -n "$lens" ]; then
+    lens_body=$(lens_text "$lens") || { echo "review: no such lens '$lens' (built in: engineering, design, security, tests; or add scripts/lenses/$lens.md)." >&2; return 1; }
+    full="REVIEW LENS ($lens): $lens_body"$'\n\n'"$prompt"
+  fi
   case "$name" in
     codex)
-      printf '%s' "$prompt" | codex exec --sandbox read-only --skip-git-repo-check -C "$root" -o "$out" - >/dev/null 2>"$out.err" || rc=$?
+      printf '%s' "$full" | codex exec --sandbox read-only --skip-git-repo-check -C "$root" -o "$out" - >/dev/null 2>"$out.err" || rc=$?
       ;;
     agy)
       # Plan mode: no edits, no commands (headless auto-denies them). Prompt carries the diff.
-      (cd "$root" && agy --mode plan --print-timeout 600s -p "$prompt") >"$out" 2>"$out.err" || rc=$?
+      (cd "$root" && agy --mode plan --print-timeout 600s -p "$full") >"$out" 2>"$out.err" || rc=$?
+      ;;
+    claude)
+      # A separate headless Claude session with NO tools: it can only read the diff that is in the prompt.
+      (cd "$root" && printf '%s' "$full" | claude -p --tools "" --no-session-persistence --disable-slash-commands) >"$out" 2>"$out.err" || rc=$?
       ;;
   esac
   # A non-zero exit means the reviewer crashed or timed out; partial output must not count as a review.
@@ -133,12 +175,13 @@ SLOTS="$(dirname "${BASH_SOURCE[0]}")/../hooks/slots.sh"
 
 overall=0
 for r in "${list[@]}"; do
-  out="$out_dir/$head.$r.md"
+  rid="${r//:/.}"     # codex:design -> codex.design (file-name form; pre-push maps it the same way)
+  out="$out_dir/$head.$rid.md"
   tmp="$out.tmp"
   rm -f "$out"
   echo "=== $r ==="
   # A reviewer is an agent run: it takes one of the GOV_MAX_PARALLEL slots (waits up to 10 minutes for one).
-  slot="review-$r-$$"
+  slot="review-$rid-$$"
   if [ -r "$SLOTS" ] && ! bash "$SLOTS" acquire review "$slot" 600 "$$" >&2; then
     echo "review: no free agent slot for '$r' after 10 minutes; try again when other agents finish." >&2
     overall=1

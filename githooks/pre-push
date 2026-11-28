@@ -20,7 +20,19 @@ common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || exit 1
 repo="$(basename "$(dirname "$common")")-$(printf '%s' "$common" | shasum | cut -c1-8)"
 zero=0000000000000000000000000000000000000000
 fail=0
-IFS=',' read -r -a list <<<"$reviewers"
+spec_ok() { [[ "$1" =~ ^(codex|agy|claude)(:[a-z0-9-]+)?$ ]]; }
+# Required reviewers = the global list PLUS the project's additions in .governed/reviewers, read from a commit
+# that is already accepted (the remote's tip, or the pushed commit on a first push). Additions only, never removals.
+panel_from() { # commit -> one reviewer per line, or non-zero on an invalid entry
+  local all extra r seen=" "
+  extra=$(git show "$1:.governed/reviewers" 2>/dev/null | sed 's/#.*//' | tr ', \t' '\n\n\n' | grep -v '^$' || true)
+  all=$(printf '%s\n%s\n' "$reviewers" "$extra" | tr ',' '\n')
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    spec_ok "$r" || { echo "governed-agents: invalid reviewer '$r' in the panel." >&2; return 1; }
+    case "$seen" in *" $r "*) ;; *) seen="$seen$r "; printf '%s\n' "$r" ;; esac
+  done <<<"$all"
+}
 
 while read -r _local_ref local_sha remote_ref remote_sha; do
   branch="${remote_ref#refs/heads/}"
@@ -53,8 +65,11 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     fi
   fi
 
+  panel_base="$local_sha"; [ "$have_remote" = 1 ] && panel_base="$remote_sha"
+  panel=$(panel_from "$panel_base") || { fail=1; continue; }
+  list=(); while IFS= read -r r; do list+=("$r"); done <<<"$panel"
   for r in "${list[@]}"; do
-    verdict="$GOV_HOME/reviews/$repo/$local_sha.$r.md"
+    verdict="$GOV_HOME/reviews/$repo/$local_sha.${r//:/.}.md"
     if [ ! -r "$verdict" ]; then
       echo "governed-agents: push to '$branch' needs a '$r' review of $local_sha." >&2
       fail=1

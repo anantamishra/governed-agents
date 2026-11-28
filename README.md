@@ -74,6 +74,31 @@ First-time step: Codex runs a hook only after you trust it. Start `codex`, type 
 Every hook exits 0 and writes atomically, so a failure cannot break a Claude or Codex session. `scripts/install-global.sh --uninstall`
 removes everything and restores both config files exactly.
 
+## Review panels: who reviews, and through which lens
+
+A reviewer is `tool` or `tool:lens`. Tools: `codex`, `agy`, `claude` (a separate headless Claude session with no tools: it reads only the diff). Built-in lenses: `engineering`, `design`, `security`, `tests`.
+
+```
+scripts/review.sh --with codex:design,claude:engineering origin/main   # a one-off panel
+```
+
+For a standing panel, list extra reviewers in `.governed/reviewers` (one per line or comma-separated, `#` comments):
+
+```
+claude:engineering
+codex:design
+```
+
+Rules, all stricter-only:
+- **Additive.** Required reviewers = the global list (`GOV_REVIEWERS`, default `codex,agy`) plus the project file. A project can add reviewers, never remove one. To change the global list, edit the `GOV_REVIEWERS` entry in `~/.claude/settings.json` yourself.
+- **Read from the base.** The project file and any lens override (`scripts/lenses/<lens>.md`) come from the commit you are comparing against, never from the change under review, so a change cannot edit its own reviewers. A new panel takes effect after you accept it.
+- **The push gate asks for the same verdicts.** `pre-push` requires an APPROVE for every panel member, including lens reviewers (`codex.design` is the file-name form of `codex:design`).
+- **Claude reviewing Claude's work is less independent** than Codex or agy (same model family, fresh context and a lens). Use it as an extra lens, not as a replacement for a different vendor.
+
+## Parallel lanes (max 5)
+
+`scripts/lanes.sh start claude:feature-a codex:feature-b` creates one worktree and branch per lane. `run codex:<task> <prompt-file>` runs a Codex lane headless; it can commit on its own branch but cannot change `.git/config` or hooks. `status` and `overlap` show progress and files two lanes both changed. `land <lane>...` lands lanes one at a time: rebase on the target, run the tests (auto-detects npm, swift, cargo, go, pytest, or set `GOV_TEST_CMD`), review the rebased result, fast-forward locally. A conflict stops the landing and leaves the lane clean. Nothing is pushed.
+
 ## Limits (read these)
 
 - A running Claude session cannot be moved into Codex mid-conversation. The handoff starts a new Codex session from the note.
