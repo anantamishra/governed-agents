@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Blocks commits that stage secret files or add credential-looking lines.
+# Findings print file:line only, never the value. Add `gov:allow-secret` to a line to exempt it.
+set -uo pipefail
+
+GOV_LIB="${GOV_HOME:-$HOME/.claude/governed}/hooks/lib.sh"
+[ -r "$GOV_LIB" ] && . "$GOV_LIB"
+
+fail=0
+
+# 1. Secret files staged
+while IFS= read -r f; do
+  if declare -F gov_is_secret_path >/dev/null && gov_is_secret_path "$f"; then
+    echo "governed-agents: refusing to commit secret file: $f" >&2
+    fail=1
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+# 2. Credential-looking content in added lines
+patterns='AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|(api[_-]?key|secret|token|passw(or)?d)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9_+/=.-]{20,}["'"'"']'
+
+hits=$(git diff --cached -U0 --no-color --diff-filter=ACMR | awk -v pat="$patterns" '
+  /^\+\+\+ b\// { file = substr($0, 7); next }
+  /^@@/ { split($3, a, ","); line = substr(a[1], 2) + 0; next }
+  /^\+/ {
+    if ($0 !~ /gov:allow-secret/ && tolower($0) ~ tolower(pat)) print file ":" line
+    line++
+  }')
+if [ -n "$hits" ]; then
+  echo "governed-agents: possible credentials in staged changes (value not shown):" >&2
+  echo "$hits" | sed 's/^/  /' >&2
+  fail=1
+fi
+
+if [ "$fail" = 1 ]; then
+  echo "Remove the secret, or append 'gov:allow-secret' to a line that is a false positive." >&2
+  exit 1
+fi
+exit 0

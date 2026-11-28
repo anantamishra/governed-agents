@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Review gate. Applies only to agent sessions (GOV_AGENT=1, set by the Claude Code env block).
+# Humans typing in their own terminal are not affected.
+#   - Pushing to a protected branch needs an APPROVE verdict from EVERY reviewer in GOV_REVIEWERS
+#     (default: codex) for the pushed commit. Produce them with scripts/review.sh.
+#   - Deleting a protected branch is blocked.
+set -uo pipefail
+
+[ "${GOV_AGENT:-0}" = 1 ] || exit 0
+
+GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
+reviewers="${GOV_REVIEWERS:-codex}"
+protected='main|master|production|prod|release|release/.*'
+repo=$(basename "$(git rev-parse --show-toplevel)")
+zero=0000000000000000000000000000000000000000
+fail=0
+IFS=',' read -r -a list <<<"$reviewers"
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  branch="${remote_ref#refs/heads/}"
+  [[ "$branch" =~ ^($protected)$ ]] || continue
+
+  if [ "$local_sha" = "$zero" ]; then
+    echo "governed-agents: deleting protected branch '$branch' is blocked." >&2
+    fail=1
+    continue
+  fi
+
+  for r in "${list[@]}"; do
+    verdict="$GOV_HOME/reviews/$repo/$local_sha.$r.md"
+    if [ ! -r "$verdict" ] || ! grep -q '^VERDICT: APPROVE' "$verdict"; then
+      echo "governed-agents: push to '$branch' needs an approving '$r' review of $local_sha." >&2
+      fail=1
+    fi
+  done
+  [ "$fail" = 1 ] && echo "  Run: scripts/review.sh" >&2
+done
+
+exit "$fail"
