@@ -37,7 +37,7 @@ gov_is_secret_path() {
       ;;
   esac
   case "$p" in
-    */.ssh/* | .ssh/* | */.aws/* | */.gnupg/* | */.config/gh/* | */.codex/auth.json | */.docker/config.json) return 0 ;;
+    */.ssh/* | .ssh/* | */.aws/* | .aws/* | */.gnupg/* | .gnupg/* | */.config/gh/* | */.codex/auth.json | */.docker/config.json) return 0 ;;
   esac
   return 1
 }

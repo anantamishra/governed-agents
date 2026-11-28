@@ -123,7 +123,9 @@ run_reviewer() { # name outfile -> 0 if it produced output
 }
 
 SLOTS="$(dirname "${BASH_SOURCE[0]}")/../hooks/slots.sh"
-[ -x "$SLOTS" ] || SLOTS="$GOV_HOME/hooks/slots.sh"
+[ -r "$SLOTS" ] || SLOTS="$GOV_HOME/hooks/slots.sh"
+# The 5-parallel-agent cap is a hard limit, so fail closed: without the slot counter we cannot honour it.
+[ -r "$SLOTS" ] || { echo "review: slots.sh not found, so the parallel-agent cap cannot be enforced. Install governed-agents (scripts/install-global.sh) and retry." >&2; exit 1; }
 
 overall=0
 for r in "${list[@]}"; do

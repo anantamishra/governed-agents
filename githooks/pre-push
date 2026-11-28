@@ -37,6 +37,13 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_sha" != "$zero" ]; then
     if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
       have_remote=1
+      # A protected branch only ever moves forward: refuse anything that is not a fast-forward of the remote's tip.
+      # (Otherwise an older commit with an identical tree would slip through the "changes nothing" shortcut below.)
+      if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        echo "governed-agents: '$branch' would not fast-forward (the remote has commits this push drops). Protected branches only move forward." >&2
+        fail=1
+        continue
+      fi
       # Nothing net to ship: allow.
       git diff --quiet "$remote_sha" "$local_sha" 2>/dev/null && continue
     else

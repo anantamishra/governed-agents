@@ -15,7 +15,7 @@ if ! declare -F gov_is_secret_path >/dev/null; then
       .env.example | .env.sample | .env.template | .env.dist) return 1 ;;
       .env | .env.* | *.pem | *.p12 | *.pfx | id_rsa | id_ed25519 | id_ecdsa | .netrc | credentials.json) return 0 ;;
     esac
-    case "$1" in */.ssh/* | */.aws/* | */.gnupg/*) return 0 ;; esac
+    case "$1" in */.ssh/* | .ssh/* | */.aws/* | .aws/* | */.gnupg/* | .gnupg/*) return 0 ;; esac
     return 1
   }
 fi
@@ -31,7 +31,7 @@ while IFS= read -r f; do
 done < <(git diff --cached --name-only --diff-filter=ACMR)
 
 # 2. Credential-looking content in added lines
-patterns='AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|(api[_-]?key|secret|token|passw(or)?d)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9_+/=.-]{20,}["'"'"']'
+patterns='(AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|(api[_-]?key|secret|token|passw(or)?d)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9_+/=.-]{20,}["'"'"']'
 
 hits=$(git diff --cached -U0 --no-color --diff-filter=ACMR | awk -v pat="$patterns" '
   /^\+\+\+ b\// { file = substr($0, 7); next }
