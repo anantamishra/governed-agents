@@ -12,7 +12,9 @@ reviewers="${GOV_REVIEWERS:-codex,agy}"
 if [ "${1:-}" = "--with" ]; then reviewers="${2:?--with needs a list, e.g. codex,agy}"; shift 2; fi
 
 root=$(git rev-parse --show-toplevel) || exit 1
-repo=$(basename "$root")
+# Key verdicts by the MAIN repository's name, not the worktree folder: a review run in a worktree
+# (../repo-claude-task) must be found by the push from the main checkout.
+repo=$(basename "$(dirname "$(cd "$(git -C "$root" rev-parse --git-common-dir)" && pwd -P)")")
 head=$(git -C "$root" rev-parse HEAD)
 out_dir="$GOV_HOME/reviews/$repo"
 mkdir -p "$out_dir" "$GOV_HOME/audit"

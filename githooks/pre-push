@@ -11,7 +11,8 @@ set -uo pipefail
 GOV_HOME="${GOV_HOME:-$HOME/.claude/governed}"
 reviewers="${GOV_REVIEWERS:-codex,agy}"
 protected='main|master|production|prod|release.*'
-repo=$(basename "$(git rev-parse --show-toplevel)")
+# Same key review.sh uses: the main repository's name, so worktree reviews are found.
+repo=$(basename "$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")")
 zero=0000000000000000000000000000000000000000
 fail=0
 IFS=',' read -r -a list <<<"$reviewers"
