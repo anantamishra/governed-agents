@@ -90,7 +90,15 @@ case "$cmd" in
         exit 3
       fi
       # 2. tests on the rebased result
-      t="${GOV_TEST_CMD:-}"; [ -z "$t" ] && [ -f "$dir/package.json" ] && t="npm test --silent"
+      t="${GOV_TEST_CMD:-}"
+      if [ -z "$t" ]; then # detect the project type; if none is found, say so instead of silently skipping
+        if [ -f "$dir/package.json" ]; then t="npm test --silent"
+        elif [ -f "$dir/Package.swift" ]; then t="swift test"
+        elif [ -f "$dir/Cargo.toml" ]; then t="cargo test"
+        elif [ -f "$dir/go.mod" ]; then t="go test ./..."
+        elif [ -f "$dir/pyproject.toml" ] || [ -f "$dir/pytest.ini" ]; then t="python3 -m pytest -q"
+        else echo "lanes: no test command found (set GOV_TEST_CMD); landing without running tests." >&2; fi
+      fi
       if [ -n "$t" ] && ! (cd "$dir" && bash -c "$t" >/dev/null 2>&1); then
         echo "lanes: tests fail on the rebased $branch; fix them in the lane." >&2; exit 4
       fi
