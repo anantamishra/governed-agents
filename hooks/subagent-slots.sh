@@ -6,5 +6,6 @@
 set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 id=$(cat 2>/dev/null | jq -r '.agent_id // empty' 2>/dev/null || true)
-[ -n "$id" ] && bash "$(dirname "${BASH_SOURCE[0]}")/slots.sh" release "$id" >/dev/null 2>&1
+# `stopped` releases the slot AND leaves a marker, so an agent registered AFTER it finished does not leak a slot.
+[ -n "$id" ] && bash "$(dirname "${BASH_SOURCE[0]}")/slots.sh" stopped "$id" >/dev/null 2>&1
 exit 0

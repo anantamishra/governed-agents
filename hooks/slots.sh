@@ -52,11 +52,35 @@ put() { # id kind pid ttl
   printf '%s|%s|%s|%s\n' "$(date +%s)" "$2" "${3:-0}" "$4" >"$dir/$(safe "$1")"
 }
 
+# An agent that already stopped must not take a slot. A fast subagent can finish BEFORE the orchestrator
+# registers it (the stop hook fires first), so the stop hook leaves a marker and acquire/consume honour it.
+STOPPED_TTL=3600
+already_stopped() { # id
+  local m="$dir/.stopped/$(safe "$1")"
+  [ -f "$m" ] && [ $(( $(date +%s) - $(cat "$m" 2>/dev/null || echo 0) )) -lt "$STOPPED_TTL" ]
+}
+prune_stopped() {
+  local m now; now=$(date +%s)
+  for m in "$dir"/.stopped/*; do
+    [ -f "$m" ] || continue
+    [ $(( now - $(cat "$m" 2>/dev/null || echo 0) )) -ge "$STOPPED_TTL" ] && rm -f "$m"
+  done
+}
+
 cmd="${1:-count}"
 shift || true
 case "$cmd" in
+  stopped)
+    id="${1:?agent id required}"
+    lock
+    mkdir -p "$dir/.stopped"; prune_stopped
+    date +%s >"$dir/.stopped/$(safe "$id")"
+    rm -f "$dir/$(safe "$id")"
+    unlock
+    ;;
   acquire)
     kind="${1:-agent}"; id="${2:?id required}"; wait_s="${3:-0}"; pid="${4:-0}"
+    already_stopped "$id" && exit 0   # finished before it was registered: nothing to hold
     deadline=$(( $(date +%s) + wait_s ))
     while :; do
       lock
@@ -80,6 +104,11 @@ case "$cmd" in
   consume)
     id="${1:?agent id required}"; kind="${2:-subagent}"
     lock; prune
+    if already_stopped "$id"; then   # finished before registration: just drop one reservation
+      oldest=$(for f in "$dir"/*; do [ -f "$f" ] && grep -q '|reservation|' "$f" && printf '%s %s\n' "$(cut -d'|' -f1 "$f")" "$f"; done | sort -n | head -1 | cut -d' ' -f2-)
+      [ -n "${oldest:-}" ] && rm -f "$oldest"
+      unlock; exit 0
+    fi
     # the oldest reservation made for this start is replaced by the real entry
     oldest=$(for f in "$dir"/*; do [ -f "$f" ] && grep -q '|reservation|' "$f" && printf '%s %s\n' "$(cut -d'|' -f1 "$f")" "$f"; done | sort -n | head -1 | cut -d' ' -f2-)
     [ -n "${oldest:-}" ] && rm -f "$oldest"
